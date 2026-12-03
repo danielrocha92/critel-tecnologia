@@ -228,6 +228,116 @@
 
 .bgPurple { background: var(--accent-cyan); }
 
+.cancellationReport {
+  margin-top: 1.5rem;
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  background: var(--bg-secondary);
+}
+
+.cancellationReportHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 18px 20px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.cancellationReportHeader h2 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 1rem;
+}
+
+.cancellationReportHeader p {
+  margin: 5px 0 0;
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+}
+
+.cancellationReportHeader > strong {
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.cancellationReportMessage {
+  margin: 0;
+  padding: 24px;
+  color: var(--text-secondary);
+  font-size: 0.84rem;
+  text-align: center;
+}
+
+.cancellationReportTableWrap {
+  overflow-x: auto;
+}
+
+.cancellationReportTable {
+  width: 100%;
+  min-width: 860px;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.cancellationReportTable th {
+  padding: 12px 14px;
+  color: var(--text-secondary);
+  background: var(--bg-tertiary);
+  font-size: 0.67rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.cancellationReportTable td {
+  padding: 12px 14px;
+  border-top: 1px solid var(--border-color);
+  color: var(--text-primary);
+  font-size: 0.76rem;
+  line-height: 1.45;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.cancellationReportTable td a {
+  color: var(--accent-cyan);
+  font-weight: 700;
+}
+
+.cancellationReportTable td small {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-secondary);
+  font-size: 0.7rem;
+  white-space: pre-wrap;
+}
+
+.cancellationStatus {
+  display: inline-flex;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 700;
+}
+
+.cancellationStatusPending {
+  border-color: color-mix(in srgb, var(--status-warning-text) 30%, transparent);
+  color: var(--status-warning-text);
+}
+
+.cancellationStatusApproved {
+  border-color: color-mix(in srgb, var(--status-success-text) 30%, transparent);
+  color: var(--status-success-text);
+}
+
+.cancellationStatusRejected {
+  border-color: color-mix(in srgb, var(--status-danger-text) 30%, transparent);
+  color: var(--status-danger-text);
+}
+
 .kpiBgBlue { color: var(--status-info-text); }
 .kpiBgGreen { color: var(--status-success-text); }
 .kpiBgOrange { color: var(--status-warning-text); }
@@ -238,4 +348,5 @@
   .header { align-items: flex-start; flex-direction: column; gap: 1rem; }
   .actions { flex-wrap: wrap; }
   .chartsGrid { grid-template-columns: 1fr; }
+  .cancellationReportHeader { align-items: flex-start; flex-direction: column; }
 }

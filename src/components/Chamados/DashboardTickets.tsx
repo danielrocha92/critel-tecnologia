@@ -77,9 +77,9 @@ export function DashboardTickets({ tickets, perfis, operadorAtual, searchTerm, s
   }
 
   if (activeFilter === 'abertos') {
-    filteredTickets = filteredTickets.filter(t => t.status !== 'FECHADO' && t.status !== 'RESOLVIDO' && t.status !== 'CANCELADO');
+    filteredTickets = filteredTickets.filter(t => !['FECHADO', 'RESOLVIDO', 'FINALIZADO', 'CONCLUIDO', 'CANCELADO'].includes(t.status));
   } else if (activeFilter === 'finalizados') {
-    filteredTickets = filteredTickets.filter(t => t.status === 'FECHADO' || t.status === 'RESOLVIDO');
+    filteredTickets = filteredTickets.filter(t => ['FECHADO', 'RESOLVIDO', 'FINALIZADO', 'CONCLUIDO'].includes(t.status));
   } else if (activeFilter === 'cancelados') {
     filteredTickets = filteredTickets.filter(t => t.status === 'CANCELADO');
   }

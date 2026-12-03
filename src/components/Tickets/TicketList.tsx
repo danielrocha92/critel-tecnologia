@@ -129,13 +129,13 @@ export default function TicketList({ filterTitle, filterType, detailPath, displa
     return true;
   });
 
-  const closedStatuses = ['FECHADO', 'RESOLVIDO'];
+  const closedStatuses = ['FECHADO', 'RESOLVIDO', 'FINALIZADO', 'CONCLUIDO', 'CANCELADO'];
   const isClosed = (status: string) => closedStatuses.includes(status);
   const statusFilter = filterType === 'my-opened' ? 'open' : filterType === 'my-closed' ? 'closed' : serverStatusFilter;
   const filteredTickets = scopedTickets.filter(ticket => {
     if (statusGroup === 'open') return ['FILA', 'NOVO'].includes(String(ticket.status).toUpperCase());
     if (statusGroup === 'in-progress') return ['ABERTO', 'EM_ANDAMENTO', 'PAUSADO'].includes(String(ticket.status).toUpperCase());
-    if (statusGroup === 'finalized') return ['RESOLVIDO', 'FECHADO', 'FINALIZADO', 'CONCLUIDO'].includes(String(ticket.status).toUpperCase());
+    if (statusGroup === 'finalized') return ['RESOLVIDO', 'FECHADO', 'FINALIZADO', 'CONCLUIDO', 'CANCELADO'].includes(String(ticket.status).toUpperCase());
     if (statusFilter === 'open') return !isClosed(ticket.status);
     if (statusFilter === 'closed') return isClosed(ticket.status);
     return true;
@@ -156,6 +156,7 @@ export default function TicketList({ filterTitle, filterType, detailPath, displa
     PENDENTE: 'Pendente',
     RESOLVIDO: 'Resolvido',
     FECHADO: 'Fechado',
+    CANCELADO: 'Cancelado',
   }[status] || status.replaceAll('_', ' '));
 
   const getStatusClass = (status: string) => isClosed(status)
@@ -292,7 +293,7 @@ export default function TicketList({ filterTitle, filterType, detailPath, displa
             { id: 'fila', title: 'Fila (Novos)', statuses: ['FILA'] },
             { id: 'andamento', title: 'Em Andamento', statuses: ['ABERTO', 'EM_ANDAMENTO', 'PAUSADO'] },
             { id: 'pendente', title: 'Pendentes', statuses: ['PENDENTE'] },
-            ...(serverStatusFilter === 'closed' || serverStatusFilter === 'all' ? [{ id: 'finalizado', title: 'Finalizados', statuses: ['RESOLVIDO', 'FECHADO'] }] : [])
+            ...(serverStatusFilter === 'closed' || serverStatusFilter === 'all' ? [{ id: 'finalizado', title: 'Finalizados', statuses: ['RESOLVIDO', 'FECHADO', 'FINALIZADO', 'CONCLUIDO', 'CANCELADO'] }] : [])
           ].map(col => {
             const colTickets = filteredTickets.filter(t => col.statuses.includes(t.status));
             return (
@@ -308,7 +309,7 @@ export default function TicketList({ filterTitle, filterType, detailPath, displa
                       onClick={() => router.push(detailPath ? `/${lang}${detailPath}/${ticket.id}` : `/${lang}/os/${ticket.id}`)}
                       className={styles.ticketCard}
                     >
-                      <div className={`${styles.statusIndicator} ${ticket.status === 'FILA' ? styles.statusNovo : ticket.status === 'FECHADO' ? styles.statusFinalizado : styles.statusDefault}`} />
+                      <div className={`${styles.statusIndicator} ${ticket.status === 'FILA' ? styles.statusNovo : isClosed(ticket.status) ? styles.statusFinalizado : styles.statusDefault}`} />
 
                       <div className={styles.ticketHeader}>
                         <div className={styles.ticketInfo}>
@@ -319,7 +320,7 @@ export default function TicketList({ filterTitle, filterType, detailPath, displa
                             {ticket.titulo}
                           </div>
                         </div>
-                        <span className={`${styles.statusBadge} ${['FECHADO', 'RESOLVIDO'].includes(ticket.status) ? styles.statusBadgeDone : ['FILA', 'NOVO', 'PENDENTE'].includes(ticket.status) ? styles.statusBadgePending : styles.statusBadgeActive}`}>
+                        <span className={`${styles.statusBadge} ${isClosed(ticket.status) ? styles.statusBadgeDone : ['FILA', 'NOVO', 'PENDENTE'].includes(ticket.status) ? styles.statusBadgePending : styles.statusBadgeActive}`}>
                           {ticket.status}
                         </span>
                       </div>

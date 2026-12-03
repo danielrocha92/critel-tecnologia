@@ -18,6 +18,7 @@ import HistoricoPausasOS from '@/components/Tecnico/HistoricoPausasOS';
 import PausarChamadoModal from '@/components/Tecnico/PausarChamadoModal';
 import FinalizarChamadoModal from '@/components/Tecnico/FinalizarChamadoModal';
 import { getClientLogo } from '@/utils/clientLogo';
+import { getCancellationReasonLabel, type TicketCancellationRequest } from '@/lib/tickets/cancellation';
 
 const supabase = createClient();
 
@@ -84,6 +85,9 @@ function CentralAtendimentoContent({
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [deletingEvidenceId, setDeletingEvidenceId] = useState<string | null>(null);
+  const [cancellationRequests, setCancellationRequests] = useState<TicketCancellationRequest[]>([]);
+  const [cancellationLoadedTicketId, setCancellationLoadedTicketId] = useState<string | null>(null);
+  const [cancellationError, setCancellationError] = useState<string | null>(null);
 
   const deleteEvidence = async (evidence: TicketEvidence) => {
     if (!window.confirm('Excluir esta foto permanentemente?')) return;
@@ -148,6 +152,30 @@ function CentralAtendimentoContent({
     && (ticketAtivo.tecnico_id === operadorAtual?.user_id || ticketAtivo.tecnico_id === operadorAtual?.id));
   const canCancelTicket = canCreateTicket || isAssignedTechnician;
   const canViewPauseRoute = ['ANALISTA', 'ADMIN', 'SUPER_ADMIN'].includes(cargoAtual || '');
+
+  useEffect(() => {
+    const activeTicketId = ticketAtivo?.id;
+    if (!activeTicketId) return;
+
+    let active = true;
+    void fetch(`/api/tickets/cancelamentos?ticket_id=${encodeURIComponent(activeTicketId)}`)
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Não foi possível carregar o histórico de cancelamento.');
+        if (active) {
+          setCancellationRequests((result.requests || []) as TicketCancellationRequest[]);
+          setCancellationError(null);
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) setCancellationError(error instanceof Error ? error.message : 'Não foi possível carregar o histórico de cancelamento.');
+      })
+      .finally(() => {
+        if (active) setCancellationLoadedTicketId(activeTicketId);
+      });
+
+    return () => { active = false; };
+  }, [ticketAtivo?.id]);
 
   useEffect(() => {
     if (!ticketAtivo?.id) return;
@@ -507,8 +535,14 @@ function CentralAtendimentoContent({
                 type="button"
                 className={styles.btnCancelar}
                 disabled={!canCancelTicket || ['RESOLVIDO', 'FECHADO', 'FINALIZADO', 'CONCLUIDO', 'CANCELADO'].includes(ticketAtivo.status)}
-                onClick={() => void handleTicketAction('cancelar')}
-              >Cancelar</button>
+                onClick={() => {
+                  if (isAssignedTechnician) {
+                    router.push(`/${lang}/tecnico/os/?ticket_id=${encodeURIComponent(ticketAtivo.id)}`);
+                    return;
+                  }
+                  void handleTicketAction('cancelar');
+                }}
+              >{isAssignedTechnician ? 'Solicitar cancelamento' : 'Cancelar'}</button>
             </div>
           </div>
 
@@ -604,6 +638,34 @@ function CentralAtendimentoContent({
 
             {/* Coluna Direita: Informações */}
             <div className={styles.innerSidebar}>
+              <section className={styles.panelCard} aria-labelledby="cancellation-control-title">
+                <h4 id="cancellation-control-title" className={styles.panelTitle}>Controle de cancelamento</h4>
+                {cancellationError ? (
+                  <p className={styles.cancellationError} role="alert">{cancellationError}</p>
+                ) : cancellationLoadedTicketId !== ticketAtivo.id ? (
+                  <p className={styles.noAttachment} role="status">Carregando solicitações...</p>
+                ) : cancellationRequests.length === 0 ? (
+                  <p className={styles.noAttachment}>Nenhuma solicitação de cancelamento registrada.</p>
+                ) : (
+                  <div className={styles.cancellationHistory}>
+                    {cancellationRequests.map((item) => (
+                      <article key={item.id} className={styles.cancellationItem}>
+                        <div className={styles.cancellationItemHeader}>
+                          <strong>{getCancellationReasonLabel(item.reason_code)}</strong>
+                          <span className={`${styles.cancellationStatus} ${item.status === 'APROVADO' ? styles.cancellationStatusApproved : item.status === 'REJEITADO' ? styles.cancellationStatusRejected : styles.cancellationStatusPending}`}>
+                            {item.status === 'PENDENTE' ? 'Pendente' : item.status === 'APROVADO' ? 'Aprovado' : 'Rejeitado'}
+                          </span>
+                        </div>
+                        <p>{item.reason_detail}</p>
+                        <small>Solicitado por {getTechnicianName(item.requested_by)} · {safeDateValue(item.requested_at)?.toLocaleString('pt-BR') || '-'}</small>
+                        {item.reviewed_at && <small>Analisado por {getAtendenteNome(item.reviewed_by)} · {safeDateValue(item.reviewed_at)?.toLocaleString('pt-BR') || '-'}</small>}
+                        {item.review_note && <small>Comentário: {item.review_note}</small>}
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
+
               {/* Card de Anexos */}
               <div className={styles.panelCard}>
                 <h4 className={styles.panelTitle}>Anexos</h4>

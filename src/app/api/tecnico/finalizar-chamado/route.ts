@@ -98,7 +98,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Esta ordem de serviço não está atribuída a você.' }, { status: 403 });
     }
 
-    if (['RESOLVIDO', 'FECHADO', 'FINALIZADO', 'CONCLUIDO'].includes(ticket.status || '')) {
+    if (['RESOLVIDO', 'FECHADO', 'FINALIZADO', 'CONCLUIDO', 'CANCELADO'].includes(ticket.status || '')) {
       return NextResponse.json({ error: 'Este chamado já foi finalizado.' }, { status: 409 });
     }
 

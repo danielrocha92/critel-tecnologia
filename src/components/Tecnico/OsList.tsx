@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { MapPin, Clock, FileText, CheckCircle, Search, ClipboardList, Activity, Sparkles, Pause } from 'lucide-react';
+import { MapPin, Clock, FileText, CheckCircle, Search, ClipboardList, Activity, Sparkles, Pause, XCircle } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import SectionPageHeader from '@/components/Dashboard/SectionPageHeader';
 import styles from './OsList.module.css';
@@ -12,10 +12,12 @@ import ResumoFinanceiro from '@/components/Tecnico/ResumoFinanceiro';
 import { getTicketAddress } from '@/utils/tickets/description';
 import UnassignedTicketsFeed from '@/components/Tecnico/UnassignedTicketsFeed';
 import type { ITicket } from '@/types/ticket';
+import { cancellationReasons, type CancellationRequestStatus } from '@/lib/tickets/cancellation';
 
 const supabase = createClient();
 const finalizedStatuses = ['RESOLVIDO', 'FECHADO', 'FINALIZADO', 'CONCLUIDO'];
-type TicketGroup = 'ATIVOS' | 'NOVO' | 'EM_ANDAMENTO' | 'PAUSADO' | 'FINALIZADOS';
+const closedStatuses = [...finalizedStatuses, 'CANCELADO'];
+type TicketGroup = 'ATIVOS' | 'NOVO' | 'EM_ANDAMENTO' | 'PAUSADO' | 'FINALIZADOS' | 'CANCELADOS';
 
 export default function OsList({ lang }: { lang: string }) {
   const [userId, setUserId] = useState<string | null>(null);
@@ -25,7 +27,39 @@ export default function OsList({ lang }: { lang: string }) {
   const [searchTerm, setSearchTerm] = useState('');
   const [dateFilter, setDateFilter] = useState('');
   const [clientFilter, setClientFilter] = useState('');
+  const [cancellationFormTicketId, setCancellationFormTicketId] = useState<string | null>(null);
+  const [cancellationReason, setCancellationReason] = useState('');
+  const [cancellationDetails, setCancellationDetails] = useState('');
+  const [cancellationStatusByTicket, setCancellationStatusByTicket] = useState<Record<string, CancellationRequestStatus>>({});
+  const [cancellationSubmitting, setCancellationSubmitting] = useState(false);
+  const [cancellationError, setCancellationError] = useState<string | null>(null);
   const router = useRouter();
+
+  const submitCancellationRequest = async (ticketId: string) => {
+    setCancellationSubmitting(true);
+    setCancellationError(null);
+    try {
+      const response = await fetch('/api/tickets/cancelamentos', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ticket_id: ticketId,
+          reason_code: cancellationReason,
+          reason_detail: cancellationDetails,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Não foi possível solicitar o cancelamento.');
+      setCancellationStatusByTicket((current) => ({ ...current, [ticketId]: 'PENDENTE' }));
+      setCancellationFormTicketId(null);
+      setCancellationReason('');
+      setCancellationDetails('');
+    } catch (error) {
+      setCancellationError(error instanceof Error ? error.message : 'Não foi possível solicitar o cancelamento.');
+    } finally {
+      setCancellationSubmitting(false);
+    }
+  };
 
   const handleNavigate = (endereco: string) => {
     if (!endereco || endereco === 'Endereço não informado') return;
@@ -104,18 +138,21 @@ export default function OsList({ lang }: { lang: string }) {
     return <div className={styles.loadingContainer}>Carregando seus serviços...</div>;
   }
 
-  const activeTickets = tickets.filter((ticket) => !finalizedStatuses.includes(ticket.status));
+  const activeTickets = tickets.filter((ticket) => !closedStatuses.includes(ticket.status));
   const newTicketsCount = tickets.filter((ticket) => ticket.status === 'NOVO').length;
   const inProgressCount = tickets.filter((ticket) => ticket.status === 'EM_ANDAMENTO').length;
   const pausedCount = tickets.filter((ticket) => ticket.status === 'PAUSADO').length;
   const finalizedCount = tickets.filter((ticket) => finalizedStatuses.includes(ticket.status)).length;
+  const canceledCount = tickets.filter((ticket) => ticket.status === 'CANCELADO').length;
 
   const filteredTickets = tickets.filter(t => {
     const matchesGroup = selectedGroup === 'ATIVOS'
-      ? !finalizedStatuses.includes(t.status)
+      ? !closedStatuses.includes(t.status)
       : selectedGroup === 'FINALIZADOS'
         ? finalizedStatuses.includes(t.status)
-        : t.status === selectedGroup;
+        : selectedGroup === 'CANCELADOS'
+          ? t.status === 'CANCELADO'
+          : t.status === selectedGroup;
     if (!matchesGroup) return false;
 
     const term = searchTerm.toLowerCase();
@@ -139,6 +176,7 @@ export default function OsList({ lang }: { lang: string }) {
     EM_ANDAMENTO: { title: 'Chamados em andamento', subtitle: 'Serviços que já estão sendo executados.' },
     PAUSADO: { title: 'Chamados pausados', subtitle: 'Serviços aguardando a remoção de um impedimento.' },
     FINALIZADOS: { title: 'Chamados finalizados', subtitle: 'Serviços concluídos. Abra uma OS para ver o laudo e as evidências.' },
+    CANCELADOS: { title: 'Chamados cancelados', subtitle: 'Solicitações de cancelamento aprovadas por um analista.' },
   };
 
   return (
@@ -189,6 +227,13 @@ export default function OsList({ lang }: { lang: string }) {
           <span>
             <span className={styles.metricLabel}>Finalizados</span>
             <strong className={styles.metricValue}>{finalizedCount}</strong>
+          </span>
+        </button>
+        <button type="button" aria-pressed={selectedGroup === 'CANCELADOS'} onClick={() => selectGroup('CANCELADOS')} className={`${styles.metricCard} ${selectedGroup === 'CANCELADOS' ? styles.metricCardSelected : ''}`}>
+          <span className={`${styles.metricIcon} ${styles.metricIconAmber}`}><XCircle size={18} /></span>
+          <span>
+            <span className={styles.metricLabel}>Cancelados</span>
+            <strong className={styles.metricValue}>{canceledCount}</strong>
           </span>
         </button>
       </section>
@@ -253,7 +298,7 @@ export default function OsList({ lang }: { lang: string }) {
       {filteredTickets.length === 0 ? (
         <div className={styles.emptyState}>
           <span className={styles.emptyStateIcon}><CheckCircle size={25} /></span>
-          <h3 className={styles.emptyStateTitle}>{tickets.length ? 'Nenhum chamado encontrado' : selectedGroup === 'FINALIZADOS' ? 'Nenhum chamado finalizado' : 'Tudo em dia!'}</h3>
+          <h3 className={styles.emptyStateTitle}>{tickets.length ? 'Nenhum chamado encontrado' : selectedGroup === 'FINALIZADOS' ? 'Nenhum chamado finalizado' : selectedGroup === 'CANCELADOS' ? 'Nenhum chamado cancelado' : 'Tudo em dia!'}</h3>
           <p className={styles.emptyStateDesc}>
             {tickets.length
               ? 'Tente ajustar a busca ou os filtros selecionados.'
@@ -276,8 +321,8 @@ export default function OsList({ lang }: { lang: string }) {
                     <strong className={styles.ticketClient}>{ticket.cliente}</strong>
                     <span className={styles.ticketProtocol}>OS #{ticket.protocolo_origem}</span>
                   </div>
-                  <span className={`${styles.statusBadge} ${finalizedStatuses.includes(ticket.status) ? styles.statusDone : ticket.status === 'EM_ANDAMENTO' ? styles.statusInProgress : styles.statusNew}`}>
-                    {ticket.status === 'PAUSADO' ? 'Pausado' : ticket.status === 'EM_ANDAMENTO' ? 'Em andamento' : ticket.status === 'NOVO' ? 'Novo' : ticket.status === 'FECHADO' ? 'Encerrado' : finalizedStatuses.includes(ticket.status) ? 'Finalizado' : ticket.status}
+                  <span className={`${styles.statusBadge} ${closedStatuses.includes(ticket.status) ? styles.statusDone : ticket.status === 'EM_ANDAMENTO' ? styles.statusInProgress : styles.statusNew}`}>
+                    {ticket.status === 'PAUSADO' ? 'Pausado' : ticket.status === 'EM_ANDAMENTO' ? 'Em andamento' : ticket.status === 'NOVO' ? 'Novo' : ticket.status === 'FECHADO' ? 'Encerrado' : ticket.status === 'CANCELADO' ? 'Cancelado' : finalizedStatuses.includes(ticket.status) ? 'Finalizado' : ticket.status}
                   </span>
                 </div>
                 <h3 className={styles.ticketTitle}>
@@ -307,6 +352,64 @@ export default function OsList({ lang }: { lang: string }) {
                   className={styles.actionButton}>
                   <FileText size={18} /> Abrir ordem de serviço
                 </Link>
+                {!closedStatuses.includes(ticket.status) && (
+                  <>
+                    {cancellationStatusByTicket[ticket.id] === 'PENDENTE' ? (
+                      <p className={styles.cancellationPendingNotice} role="status">
+                        <XCircle size={17} /> Solicitação de cancelamento aguardando aprovação do analista.
+                      </p>
+                    ) : (
+                      <button
+                        type="button"
+                        className={styles.cancellationActionButton}
+                        aria-expanded={cancellationFormTicketId === ticket.id}
+                        onClick={() => {
+                          setCancellationError(null);
+                          if (cancellationFormTicketId !== ticket.id) {
+                            setCancellationReason('');
+                            setCancellationDetails('');
+                          }
+                          setCancellationFormTicketId((current) => current === ticket.id ? null : ticket.id);
+                        }}
+                      >
+                        <XCircle size={17} /> Solicitar cancelamento
+                      </button>
+                    )}
+                    {cancellationFormTicketId === ticket.id && (
+                      <form
+                        className={styles.cancellationRequestForm}
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          void submitCancellationRequest(ticket.id);
+                        }}
+                      >
+                        <label>
+                          Motivo padrão
+                          <select required value={cancellationReason} onChange={(event) => setCancellationReason(event.target.value)}>
+                            <option value="">Selecione o motivo</option>
+                            {cancellationReasons.map((reason) => <option key={reason.value} value={reason.value}>{reason.label}</option>)}
+                          </select>
+                        </label>
+                        <label>
+                          Motivo manual
+                          <textarea
+                            required
+                            minLength={10}
+                            maxLength={2000}
+                            rows={3}
+                            value={cancellationDetails}
+                            onChange={(event) => setCancellationDetails(event.target.value)}
+                            placeholder="Descreva o motivo (mínimo de 10 caracteres)."
+                          />
+                        </label>
+                        {cancellationError && <p className={styles.cancellationFormError} role="alert">{cancellationError}</p>}
+                        <button type="submit" className={styles.submitCancellationButton} disabled={cancellationSubmitting || !cancellationReason || cancellationDetails.trim().length < 10}>
+                          {cancellationSubmitting ? 'Enviando...' : 'Enviar para aprovação'}
+                        </button>
+                      </form>
+                    )}
+                  </>
+                )}
               </article>
             );
           })}

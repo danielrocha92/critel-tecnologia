@@ -8,16 +8,17 @@ import {
   Building2,
   CheckCircle2,
   CircleAlert,
-  ClipboardList,
   Clock3,
   CircleDot,
   DollarSign,
+  Ban,
   RefreshCw,
   Search,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import NovoChamadoModal from '@/components/Chamados/NovoChamadoModal';
 import { getTicketTeamLabel } from '@/lib/tickets/problemCatalog';
+import { getCancellationReasonLabel, type TicketCancellationRequest } from '@/lib/tickets/cancellation';
 import styles from './DepartmentEnvironment.module.css';
 
 type Department = 'comercial' | 'analista';
@@ -60,7 +61,7 @@ const departmentLabels: Record<Department, { title: string; description: string;
 
 function statusClass(status: string | null | undefined) {
   const normalized = (status || '').trim().toUpperCase();
-  if (['FINALIZADO', 'RESOLVIDO', 'FECHADO', 'PAGO', 'FATURADO'].includes(normalized)) {
+  if (['FINALIZADO', 'RESOLVIDO', 'FECHADO', 'CANCELADO', 'PAGO', 'FATURADO'].includes(normalized)) {
     return styles.statusDone;
   }
   if (['PENDENTE', 'NOVO', 'ABERTO', 'FILA'].includes(normalized)) {
@@ -92,6 +93,10 @@ export default function DepartmentEnvironment({
   const [loading, setLoading] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
   const [isNewTicketOpen, setIsNewTicketOpen] = useState(openCreateTicket);
+  const [cancellationRequests, setCancellationRequests] = useState<TicketCancellationRequest[]>([]);
+  const [cancellationNotes, setCancellationNotes] = useState<Record<string, string>>({});
+  const [reviewingCancellationId, setReviewingCancellationId] = useState<string | null>(null);
+  const [cancellationActionError, setCancellationActionError] = useState<string | null>(null);
   const copy = departmentLabels[department];
 
   useEffect(() => {
@@ -131,10 +136,14 @@ export default function DepartmentEnvironment({
             supabase.from('tickets').select('id', { count: 'exact', head: true }).like('protocolo_origem', 'OS-%').in('status', ['RESOLVIDO', 'FECHADO', 'FINALIZADO', 'CONCLUIDO']),
             supabase.from('tickets').select('id', { count: 'exact', head: true }).like('protocolo_origem', 'OS-%').eq('status', 'FINALIZADO').is('financeiro_aprovado_em', null),
           ]);
+          const cancellationsResponse = await fetch('/api/tickets/cancelamentos?status=PENDENTE');
+          const cancellationsResult = await cancellationsResponse.json();
+          if (!cancellationsResponse.ok) throw new Error(cancellationsResult.error || 'Não foi possível carregar as solicitações de cancelamento.');
 
           if (ticketsResult.error) throw ticketsResult.error;
           if (isMounted) {
             setTickets((ticketsResult.data || []) as SupportTicket[]);
+            setCancellationRequests((cancellationsResult.requests || []) as TicketCancellationRequest[]);
             setAnalystStatusCounts({
               open: openResult.error ? null : openResult.count,
               inProgress: progressResult.error ? null : progressResult.count,
@@ -157,6 +166,7 @@ export default function DepartmentEnvironment({
         if (department === 'comercial') setContacts([]);
         if (department === 'analista') {
           setTickets([]);
+          setCancellationRequests([]);
           setAnalystStatusCounts({ open: null, inProgress: null, finalized: null, pendingApproval: null });
         }
       } finally {
@@ -181,13 +191,11 @@ export default function DepartmentEnvironment({
   const filteredTickets = useMemo(() => {
     const term = search.trim().toLocaleLowerCase('pt-BR');
     return tickets.filter((ticket) => {
-      const closed = ['FINALIZADO', 'RESOLVIDO', 'FECHADO', 'CONCLUIDO', 'CANCELADO'].includes(
-        (ticket.status || '').trim().toUpperCase(),
-      );
       const status = (ticket.status || '').trim().toUpperCase();
       if (ticketStatus === 'abertos' && !['FILA', 'NOVO'].includes(status)) return false;
       if (ticketStatus === 'andamento' && !['ABERTO', 'EM_ANDAMENTO'].includes(status)) return false;
-      if (ticketStatus === 'finalizados' && !closed) return false;
+      if (ticketStatus === 'finalizados' && !['FINALIZADO', 'RESOLVIDO', 'FECHADO', 'CONCLUIDO'].includes(status)) return false;
+      if (ticketStatus === 'cancelados' && status !== 'CANCELADO') return false;
       if (!term) return true;
       return `${ticket.protocolo_origem || ''} ${ticket.titulo || ''} ${ticket.cliente || ''}`
         .toLocaleLowerCase('pt-BR')
@@ -196,6 +204,30 @@ export default function DepartmentEnvironment({
   }, [tickets, search, ticketStatus]);
 
   const scrollToPanel = () => panelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+  const reviewCancellationRequest = async (requestId: string, decision: 'APROVADO' | 'REJEITADO') => {
+    setReviewingCancellationId(requestId);
+    setCancellationActionError(null);
+    try {
+      const response = await fetch('/api/tickets/cancelamentos/revisar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          request_id: requestId,
+          decision,
+          review_note: cancellationNotes[requestId] || '',
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Não foi possível analisar a solicitação.');
+      setCancellationRequests((current) => current.filter((item) => item.id !== requestId));
+      setRefreshKey((current) => current + 1);
+    } catch (reviewError) {
+      setCancellationActionError(reviewError instanceof Error ? reviewError.message : 'Não foi possível analisar a solicitação.');
+    } finally {
+      setReviewingCancellationId(null);
+    }
+  };
 
   return (
     <div className={styles.page}>
@@ -276,6 +308,56 @@ export default function DepartmentEnvironment({
             <MetricCard label="Finalizados" value={loading ? '—' : String(analystStatusCounts.finalized ?? '—')} icon={<CheckCircle2 size={19} />} onClick={() => { setTicketStatus('finalizados'); scrollToPanel(); }} active={ticketStatus === 'finalizados'} />
             <MetricCard label="Pendente de Validação (Financeiro)" value={loading ? '—' : String(analystStatusCounts.pendingApproval ?? '—')} icon={<DollarSign size={19} />} onClick={() => router.push(`/${lang}/financeiro?filter=pendingValidation`)} />
           </section>
+          <section className={`${styles.panel} ${styles.cancellationPanel}`} aria-labelledby="cancellation-requests-title">
+            <div className={styles.panelHeader}>
+              <div>
+                <span className={styles.sectionEyebrow}>CONTROLE DE CHAMADOS</span>
+                <h2 id="cancellation-requests-title" className={styles.panelTitle}>Cancelamentos aguardando aprovação</h2>
+                <p className={styles.panelDescription}>O chamado só muda para cancelado após a aprovação de um analista.</p>
+              </div>
+              <span className={styles.resultCount}>{cancellationRequests.length} pendente(s)</span>
+            </div>
+            {cancellationActionError && <p className={styles.errorNotice} role="alert">{cancellationActionError}</p>}
+            <div className={styles.cancellationQueue}>
+              {loading ? (
+                <p className={styles.emptyState}>Carregando solicitações de cancelamento...</p>
+              ) : cancellationRequests.length === 0 ? (
+                <p className={styles.emptyState}>Nenhuma solicitação de cancelamento aguardando aprovação.</p>
+              ) : cancellationRequests.map((item) => (
+                <article key={item.id} className={styles.cancellationCard}>
+                  <div className={styles.cancellationCardHeader}>
+                    <div>
+                      <strong>{item.protocolo_origem || `#${item.ticket_id.slice(0, 8)}`}</strong>
+                      <p>{item.cliente || 'Cliente não informado'} · {item.titulo || 'Chamado sem título'}</p>
+                    </div>
+                    <Link href={`/${lang}/os/${encodeURIComponent(item.ticket_id)}`} className={styles.openTicketLink}>
+                      Abrir chamado <ArrowUpRight size={14} />
+                    </Link>
+                  </div>
+                  <p className={styles.cancellationReason}>{getCancellationReasonLabel(item.reason_code)}</p>
+                  <p className={styles.cancellationDetails}>{item.reason_detail}</p>
+                  <small>Solicitado por {item.requested_by_name || 'Técnico'} em {new Date(item.requested_at).toLocaleString('pt-BR')}</small>
+                  <label className={styles.cancellationNote}>
+                    Comentário da análise
+                    <textarea
+                      value={cancellationNotes[item.id] || ''}
+                      maxLength={2000}
+                      onChange={(event) => setCancellationNotes((current) => ({ ...current, [item.id]: event.target.value }))}
+                      placeholder="Obrigatório para rejeitar a solicitação."
+                    />
+                  </label>
+                  <div className={styles.cancellationActions}>
+                    <button type="button" onClick={() => void reviewCancellationRequest(item.id, 'APROVADO')} disabled={reviewingCancellationId === item.id}>
+                      <CheckCircle2 size={16} /> Aprovar cancelamento
+                    </button>
+                    <button type="button" onClick={() => void reviewCancellationRequest(item.id, 'REJEITADO')} disabled={reviewingCancellationId === item.id || (cancellationNotes[item.id] || '').trim().length < 5}>
+                      <Ban size={16} /> Rejeitar
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
           <section className={styles.panel} aria-labelledby="analyst-tickets-title" ref={panelRef}>
             <div className={styles.panelHeader}>
               <div>
@@ -290,6 +372,7 @@ export default function DepartmentEnvironment({
                     <option value="abertos">Chamados em aberto</option>
                     <option value="andamento">Em andamento</option>
                     <option value="finalizados">Finalizados</option>
+                    <option value="cancelados">Cancelados</option>
                     <option value="todos">Todos os status</option>
                   </select>
                 </label>

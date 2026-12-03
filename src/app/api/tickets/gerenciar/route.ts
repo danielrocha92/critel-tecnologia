@@ -89,11 +89,24 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: true, ticket: updatedTicket });
     }
 
-    if (!isAnalystOrAdmin && !isAssignedTechnician) {
+    if (isAssignedTechnician) {
+      return NextResponse.json({ error: 'Técnicos devem solicitar o cancelamento para aprovação de um analista.' }, { status: 403 });
+    }
+    if (!isAnalystOrAdmin) {
       return NextResponse.json({ error: 'Você não tem permissão para cancelar esta ordem de serviço.' }, { status: 403 });
     }
     if (CLOSED_STATUSES.includes(ticket.status)) {
       return NextResponse.json({ error: 'Este chamado já foi encerrado.' }, { status: 409 });
+    }
+
+    const { data: pendingCancellation, error: pendingCancellationError } = await admin.from('ticket_cancellation_requests')
+      .select('id')
+      .eq('ticket_id', ticket.id)
+      .eq('status', 'PENDENTE')
+      .maybeSingle();
+    if (pendingCancellationError) throw pendingCancellationError;
+    if (pendingCancellation) {
+      return NextResponse.json({ error: 'Este chamado já possui uma solicitação pendente. Analise-a antes de cancelar diretamente.' }, { status: 409 });
     }
 
     const canceledAt = new Date();

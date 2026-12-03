@@ -6,12 +6,13 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { createBrowserClient } from '@supabase/ssr';
 import type { User } from '@supabase/supabase-js';
-import { ChevronLeft, MapPin, Clock, CheckCircle, Navigation, AlertTriangle, Trash2, Pause, Play } from 'lucide-react';
+import { ChevronLeft, MapPin, Clock, CheckCircle, Navigation, AlertTriangle, Trash2, Pause, Play, Send } from 'lucide-react';
 import FinalizarChamadoModal from '@/components/Tecnico/FinalizarChamadoModal';
 import PausarChamadoModal from '@/components/Tecnico/PausarChamadoModal';
 import ServiceReportSection from '@/components/Tecnico/ServiceReportSection';
 import { ITicket, TicketEvidence } from '@/types/ticket';
 import { getPauseReasonLabel } from '@/lib/tickets/pauseReasons';
+import { cancellationReasons, getCancellationReasonLabel, type TicketCancellationRequest } from '@/lib/tickets/cancellation';
 import { formatTicketDescription, getTicketAddress } from '@/utils/tickets/description';
 import { getClientLogo } from '@/utils/clientLogo';
 import styles from './OsDetail.module.css';
@@ -69,6 +70,14 @@ export default function OsDetail({ ticketId, lang }: { ticketId: string, lang: s
   const [loadingEvidences, setLoadingEvidences] = useState(true);
   const [deletingEvidenceId, setDeletingEvidenceId] = useState<string | null>(null);
   const [evidenceError, setEvidenceError] = useState<string | null>(null);
+  const [cancellationRequests, setCancellationRequests] = useState<TicketCancellationRequest[]>([]);
+  const [canRequestCancellation, setCanRequestCancellation] = useState(false);
+  const [cancellationReason, setCancellationReason] = useState('');
+  const [cancellationDetails, setCancellationDetails] = useState('');
+  const [cancellationLoading, setCancellationLoading] = useState(true);
+  const [cancellationSubmitting, setCancellationSubmitting] = useState(false);
+  const [cancellationError, setCancellationError] = useState<string | null>(null);
+  const [cancellationMessage, setCancellationMessage] = useState<string | null>(null);
 
   const watchId = useRef<number | null>(null);
   const routeWatchId = useRef<number | null>(null);
@@ -136,6 +145,54 @@ export default function OsDetail({ ticketId, lang }: { ticketId: string, lang: s
       void supabase.removeChannel(channel);
     };
   }, [ticketId]);
+
+  useEffect(() => {
+    let isMounted = true;
+    const loadCancellationRequests = async () => {
+      try {
+        const response = await fetch(`/api/tickets/cancelamentos?ticket_id=${encodeURIComponent(ticketId)}`);
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Não foi possível carregar o controle de cancelamento.');
+        if (isMounted) {
+          setCancellationRequests((result.requests || []) as TicketCancellationRequest[]);
+          setCanRequestCancellation(Boolean(result.can_request));
+          setCancellationError(null);
+        }
+      } catch (error) {
+        if (isMounted) setCancellationError(error instanceof Error ? error.message : 'Não foi possível carregar o controle de cancelamento.');
+      } finally {
+        if (isMounted) setCancellationLoading(false);
+      }
+    };
+    void loadCancellationRequests();
+    return () => { isMounted = false; };
+  }, [ticketId, ticket?.status]);
+
+  const submitCancellationRequest = async () => {
+    setCancellationSubmitting(true);
+    setCancellationError(null);
+    setCancellationMessage(null);
+    try {
+      const response = await fetch('/api/tickets/cancelamentos', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ticket_id: ticketId,
+          reason_code: cancellationReason,
+          reason_detail: cancellationDetails,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Não foi possível solicitar o cancelamento.');
+      setCancellationRequests((current) => [result.request as TicketCancellationRequest, ...current]);
+      setCancellationDetails('');
+      setCancellationMessage('Solicitação enviada. O chamado só será cancelado após a aprovação de um analista.');
+    } catch (error) {
+      setCancellationError(error instanceof Error ? error.message : 'Não foi possível solicitar o cancelamento.');
+    } finally {
+      setCancellationSubmitting(false);
+    }
+  };
 
   const deleteEvidence = async (evidence: TicketEvidence) => {
     if (!window.confirm('Excluir esta foto permanentemente?')) return;
@@ -407,6 +464,8 @@ export default function OsDetail({ ticketId, lang }: { ticketId: string, lang: s
 
   const isCheckedIn = !!ticket.check_in_at;
   const isFinalized = ['FECHADO', 'RESOLVIDO', 'FINALIZADO', 'CONCLUIDO'].includes(ticket.status);
+  const isCanceled = ticket.status === 'CANCELADO';
+  const pendingCancellation = cancellationRequests.some((item) => item.status === 'PENDENTE');
   const canEditMedia = ticket.status === 'EM_ANDAMENTO';
   const isPaused = ticket.status === 'PAUSADO';
   const currentPauseSeconds = isPaused && activePause
@@ -485,6 +544,67 @@ export default function OsDetail({ ticketId, lang }: { ticketId: string, lang: s
                 </span>
               </div>
             </div>
+
+            <section className={`${styles.cardSection} ${styles.cancellationSection}`} aria-labelledby="cancellation-heading">
+              <h3 id="cancellation-heading" className={styles.sectionHeading}>Solicitação de cancelamento</h3>
+              {cancellationError && <p className={styles.cancellationError} role="alert">{cancellationError}</p>}
+              {cancellationMessage && <p className={styles.cancellationMessage} role="status">{cancellationMessage}</p>}
+              {cancellationLoading ? (
+                <p className={styles.detailValue} role="status">Carregando o histórico de cancelamento...</p>
+              ) : cancellationRequests.length > 0 ? (
+                <div className={styles.cancellationHistory}>
+                  {cancellationRequests.map((item) => (
+                    <article key={item.id} className={styles.cancellationRequest}>
+                      <div className={styles.cancellationRequestHeader}>
+                        <strong>{getCancellationReasonLabel(item.reason_code)}</strong>
+                        <span className={`${styles.cancellationBadge} ${item.status === 'APROVADO' ? styles.cancellationApproved : item.status === 'REJEITADO' ? styles.cancellationRejected : styles.cancellationPending}`}>
+                          {item.status === 'PENDENTE' ? 'Aguardando analista' : item.status === 'APROVADO' ? 'Aprovado' : 'Rejeitado'}
+                        </span>
+                      </div>
+                      <p>{item.reason_detail}</p>
+                      <small>Solicitado em {new Date(item.requested_at).toLocaleString('pt-BR')}</small>
+                      {item.reviewed_at && <small>Analisado em {new Date(item.reviewed_at).toLocaleString('pt-BR')}{item.review_note ? ` · ${item.review_note}` : ''}</small>}
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <p className={styles.detailValue}>Nenhuma solicitação de cancelamento registrada.</p>
+              )}
+              {canRequestCancellation && !isFinalized && !isCanceled && !pendingCancellation && (
+                <form
+                  className={styles.cancellationForm}
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void submitCancellationRequest();
+                  }}
+                >
+                  <label>
+                    Motivo padrão
+                    <select required value={cancellationReason} onChange={(event) => setCancellationReason(event.target.value)}>
+                      <option value="">Selecione o motivo</option>
+                      {cancellationReasons.map((reason) => <option key={reason.value} value={reason.value}>{reason.label}</option>)}
+                    </select>
+                  </label>
+                  <label>
+                    Detalhe manual do motivo
+                    <textarea
+                      required
+                      minLength={10}
+                      maxLength={2000}
+                      rows={4}
+                      value={cancellationDetails}
+                      onChange={(event) => setCancellationDetails(event.target.value)}
+                      placeholder="Descreva por que o chamado precisa ser cancelado (mínimo de 10 caracteres)."
+                    />
+                  </label>
+                  <button type="submit" className={styles.btnCancellation} disabled={cancellationSubmitting || !cancellationReason || cancellationDetails.trim().length < 10}>
+                    <Send size={17} />
+                    {cancellationSubmitting ? 'Enviando solicitação...' : 'Solicitar cancelamento'}
+                  </button>
+                </form>
+              )}
+              {pendingCancellation && <p className={styles.cancellationMessage}>Aguarde a análise. Não é possível enviar outra solicitação enquanto esta estiver pendente.</p>}
+            </section>
 
             <div className={styles.detailItem}>
               <MapPin size={18} color="#00d2ff" className={styles.detailIcon} />
@@ -616,10 +736,10 @@ export default function OsDetail({ ticketId, lang }: { ticketId: string, lang: s
       </div>
 
       <div className={styles.bottomBar}>
-        {isFinalized ? (
+        {isFinalized || isCanceled ? (
           <Link href={`/${lang}/tecnico/historico`} className={styles.btnHistory}>
             <CheckCircle size={20} />
-            Chamado finalizado · Voltar ao histórico
+            {isCanceled ? 'Chamado cancelado · Voltar ao histórico' : 'Chamado finalizado · Voltar ao histórico'}
           </Link>
         ) : isPaused ? (
           <div className={styles.actionsContainer}>

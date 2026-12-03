@@ -11,7 +11,7 @@ import { formatTicketDescription, getTicketAddress } from '@/utils/tickets/descr
 import styles from './historico.module.css';
 
 const supabase = createClient();
-const CLOSED_STATUSES = ['RESOLVIDO', 'FECHADO', 'FINALIZADO', 'CONCLUIDO'];
+const CLOSED_STATUSES = ['RESOLVIDO', 'FECHADO', 'FINALIZADO', 'CONCLUIDO', 'CANCELADO'];
 
 type Expense = { natureza?: string; valor?: number | string; valor_numerico?: number | string };
 
@@ -311,7 +311,7 @@ export default function HistoricoPage() {
                       <span className={styles.ticketProtocol}>OS {ticket.protocolo_origem || `#${ticket.id.slice(0, 8).toUpperCase()}`}</span>
                     </div>
                     <span className={styles.ticketStatus}>
-                      <CheckCircle size={14} /> {ticket.status === 'FECHADO' ? 'Encerrado' : 'Finalizado'}
+                      <CheckCircle size={14} /> {ticket.status === 'CANCELADO' ? 'Cancelado' : ticket.status === 'FECHADO' ? 'Encerrado' : 'Finalizado'}
                     </span>
                   </div>
 

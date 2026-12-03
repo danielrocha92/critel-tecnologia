@@ -76,7 +76,7 @@
 
 .metricsGrid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 13px;
   margin-bottom: 1rem;
 }
@@ -463,6 +463,119 @@
   background: #c9253a;
 }
 
+.cancellationActionButton {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 0.55rem;
+  padding: 0.65rem 0.9rem;
+  border: 1px solid color-mix(in srgb, var(--status-danger-text) 45%, transparent);
+  border-radius: 8px;
+  color: var(--status-danger-text);
+  background: color-mix(in srgb, var(--status-danger-text) 7%, var(--card-bg));
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-decoration: none;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+
+.cancellationActionButton:hover {
+  border-color: var(--status-danger-text);
+  background: color-mix(in srgb, var(--status-danger-text) 13%, var(--card-bg));
+}
+
+.cancellationActionButton:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+
+.cancellationRequestForm {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 0.7rem;
+  padding: 0.85rem;
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  background: var(--bg-secondary);
+}
+
+.cancellationRequestForm label {
+  display: grid;
+  gap: 0.4rem;
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  font-weight: 650;
+}
+
+.cancellationRequestForm select,
+.cancellationRequestForm textarea {
+  width: 100%;
+  padding: 0.65rem 0.7rem;
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
+  color: var(--text-primary);
+  background: var(--card-bg);
+  font: inherit;
+  font-size: 0.8rem;
+}
+
+.cancellationRequestForm textarea {
+  resize: vertical;
+  line-height: 1.45;
+}
+
+.cancellationRequestForm select:focus-visible,
+.cancellationRequestForm textarea:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.submitCancellationButton {
+  min-height: 42px;
+  padding: 0.65rem 0.8rem;
+  border: 0;
+  border-radius: 7px;
+  color: #fff;
+  background: #b45309;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.submitCancellationButton:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.cancellationFormError {
+  margin: 0;
+  color: var(--status-danger-text);
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.cancellationPendingNotice {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin: 0.55rem 0 0;
+  padding: 0.7rem;
+  border: 1px solid color-mix(in srgb, var(--status-warning-text) 35%, transparent);
+  border-radius: 8px;
+  color: var(--status-warning-text);
+  background: color-mix(in srgb, var(--status-warning-text) 8%, var(--card-bg));
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.cancellationPendingNotice svg {
+  flex: 0 0 auto;
+}
+
 .emptyState {
   padding: 28px 16px;
   border: 1px dashed var(--border-color);
@@ -559,6 +672,12 @@
 
   .ticketsList {
     padding: 0 14px 14px;
+  }
+}
+
+@media (min-width: 521px) and (max-width: 1024px) {
+  .metricsGrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
