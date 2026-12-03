@@ -70,6 +70,8 @@ export const problemCategories: ProblemCategory[] = [
   { label: 'Cadastro de Fornecedor', departments: ['TI - Software'], rootCauses: [] },
   { label: 'Cadastro de Produto', departments: ['TI - Software'], rootCauses: [] },
   { label: 'Acessos / Uso de Softwares', departments: ['TI - Software'], rootCauses: [] },
+  { label: 'Mobilização', departments: ['Mobilização'], rootCauses: [] },
+  { label: 'Desmobilização', departments: ['Desmobilização'], rootCauses: [] },
 ];
 
 export const problemDepartments = [
@@ -79,6 +81,8 @@ export const problemDepartments = [
   'TI - SmartPOS',
   'TI - Software',
   'TI - Telecom',
+  'Mobilização',
+  'Desmobilização',
 ];
 
 function normalize(value: string) {
