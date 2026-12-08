@@ -29,7 +29,7 @@ export async function POST(request: Request) {
     });
     const { data: profile, error: profileError } = await admin
       .from('perfis')
-      .select('cargo, status')
+      .select('nome,cargo,status')
       .eq('user_id', user.id)
       .maybeSingle();
     const role = profile?.cargo?.normalize('NFD').replace(/\p{Diacritic}/gu, '').trim().toUpperCase();
@@ -60,6 +60,27 @@ export async function POST(request: Request) {
         .single();
 
       if (finalizeError) throw finalizeError;
+      const actorName = profile?.nome?.trim() || 'Usuário responsável';
+      const actorRole = role || 'ANALISTA';
+      const { data: latestTransition } = await admin
+        .from('ticket_transitions')
+        .select('id')
+        .eq('ticket_id', body.ticket_id)
+        .eq('to_status', 'FECHADO')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (latestTransition?.id) {
+        const { error: actorUpdateError } = await admin
+          .from('ticket_transitions')
+          .update({
+            changed_by_name: actorName,
+            changed_by_role: actorRole,
+            reason: `OS validada e encerrada por ${actorName} (${actorRole}).`,
+          })
+          .eq('id', latestTransition.id);
+        if (actorUpdateError) console.error('Não foi possível enriquecer o responsável pela finalização:', actorUpdateError.message);
+      }
       return NextResponse.json({
         success: true,
         ticket: {
@@ -99,7 +120,9 @@ export async function POST(request: Request) {
       from_status: 'FINALIZADO',
       to_status: nextStatus,
       changed_by: user.id,
-      reason: 'OS reaberta e devolvida ao técnico para ajustes.',
+      changed_by_name: profile?.nome?.trim() || 'Usuário responsável',
+      changed_by_role: role || 'ANALISTA',
+      reason: `OS reaberta e devolvida ao técnico para ajustes por ${profile?.nome?.trim() || 'usuário responsável'} (${role || 'ANALISTA'}).`,
     });
     if (transitionError) console.error('Não foi possível registrar a transição da OS:', transitionError);
 

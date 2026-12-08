@@ -39,6 +39,7 @@ export async function POST(request: Request) {
       despesas_json,
       assinatura_datahora,
       resolucao,
+      manual_finalization,
     } = body;
 
     if (
@@ -90,11 +91,17 @@ export async function POST(request: Request) {
 
     const { data: profile } = await supabaseAdmin
       .from('perfis')
-      .select('id')
+      .select('id,nome,cargo,status')
       .eq('user_id', user.id)
       .maybeSingle();
 
-    if (ticket.tecnico_id !== user.id && ticket.tecnico_id !== profile?.id) {
+    const role = profile?.cargo?.normalize('NFD').replace(/\p{Diacritic}/gu, '').trim().toUpperCase();
+    const isAnalyst = ['ANALISTA', 'ADMIN', 'SUPER_ADMIN'].includes(role || '');
+    const isAssignedTechnician = ticket.tecnico_id === user.id || ticket.tecnico_id === profile?.id;
+    if (manual_finalization === true && (!isAnalyst || profile?.status !== 'ATIVO')) {
+      return NextResponse.json({ error: 'Apenas analistas ativos podem encerrar chamados manualmente.' }, { status: 403 });
+    }
+    if (manual_finalization !== true && !isAssignedTechnician) {
       return NextResponse.json({ error: 'Esta ordem de serviço não está atribuída a você.' }, { status: 403 });
     }
 
@@ -131,7 +138,9 @@ export async function POST(request: Request) {
         from_status: ticket.status,
         to_status: 'FINALIZADO',
         changed_by: user.id,
-        reason: `Finalização técnica: ${descricao_servicos.trim().slice(0, 120)}`,
+        changed_by_name: profile?.nome?.trim() || 'Usuário responsável',
+        changed_by_role: role || (manual_finalization === true ? 'ANALISTA' : 'TECNICO'),
+        reason: `${manual_finalization === true ? `Encerramento manual pelo analista ${profile?.nome?.trim() || 'responsável'}` : `Finalização técnica por ${profile?.nome?.trim() || 'técnico responsável'}`} (${role || (manual_finalization === true ? 'ANALISTA' : 'TECNICO')}): ${descricao_servicos.trim().slice(0, 120)}`,
       });
 
     if (transitionError) console.error('Não foi possível registrar a transição da OS:', transitionError);

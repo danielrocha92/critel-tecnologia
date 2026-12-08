@@ -29,7 +29,7 @@ export function useCentralAtendimento() {
             .like('protocolo_origem', 'OS-%')
             .order('criado_em', { ascending: false })
             .range(0, PAGE_SIZE - 1),
-          supabase.from('perfis').select('id, nome, cargo, user_id, status').order('nome'),
+          supabase.from('perfis').select('id, nome, cargo, user_id, status, permitir_midia_analista').order('nome'),
           supabase.auth.getUser(),
         ]);
 

@@ -3,6 +3,7 @@ import { createServerClient } from '@supabase/ssr';
 import { createClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
 import { isPauseReasonCode } from '@/lib/tickets/pauseReasons';
+import { registerTicketOperationalError } from '@/lib/tickets/operationalErrors';
 
 const MAX_EVIDENCE_BYTES = 10 * 1024 * 1024;
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -10,6 +11,8 @@ const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 export async function POST(request: Request) {
   let evidencePath = '';
   let createdPauseId = '';
+  let operationalTicketId = '';
+  let operationalUserId = '';
   try {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -25,9 +28,11 @@ export async function POST(request: Request) {
     });
     const { data: { user }, error: authError } = await session.auth.getUser();
     if (authError || !user) return NextResponse.json({ error: 'Sessão expirada. Entre novamente.' }, { status: 401 });
+    operationalUserId = user.id;
 
     const form = await request.formData();
     const ticketId = form.get('ticket_id');
+    operationalTicketId = typeof ticketId === 'string' ? ticketId : '';
     const reasonCode = form.get('reason_code');
     const contactName = form.get('contact_name');
     const contactRole = form.get('contact_role');
@@ -133,6 +138,15 @@ export async function POST(request: Request) {
     }
     console.error('Erro ao pausar chamado:', error);
     const message = error instanceof Error ? error.message : 'Não foi possível pausar o chamado.';
+    if (operationalTicketId && operationalUserId) {
+      await registerTicketOperationalError({
+        ticketId: operationalTicketId,
+        userId: operationalUserId,
+        action: 'Pausar chamado',
+        message: 'Não foi possível pausar o chamado.',
+        technicalDetails: message,
+      });
+    }
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

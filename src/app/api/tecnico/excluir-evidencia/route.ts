@@ -44,19 +44,23 @@ export async function POST(request: Request) {
       .like('protocolo_origem', 'OS-%')
       .maybeSingle();
     if (ticketError) throw ticketError;
-    if (ticket?.status !== 'EM_ANDAMENTO') {
-      return NextResponse.json({ error: 'SÃ³ Ã© possÃ­vel remover mÃ­dia enquanto o chamado estÃ¡ em andamento.' }, { status: 409 });
-    }
     if (!ticket) return NextResponse.json({ error: 'Ordem de serviço não encontrada.' }, { status: 404 });
 
     const { data: profile, error: profileError } = await admin
       .from('perfis')
-      .select('id, cargo')
+      .select('id, cargo, status, permitir_midia_analista')
       .eq('user_id', user.id)
       .maybeSingle();
     if (profileError) throw profileError;
     const cargo = profile?.cargo?.normalize('NFD').replace(/\p{Diacritic}/gu, '').trim().toUpperCase();
     const isAnalyst = ['ANALISTA', 'ADMIN', 'SUPER_ADMIN'].includes(cargo || '');
+    const openStatuses = ['NOVO', 'FILA', 'ABERTO', 'EM_ANDAMENTO', 'PAUSADO', 'PENDENTE'];
+    if ((isAnalyst ? !openStatuses.includes(ticket.status) : ticket.status !== 'EM_ANDAMENTO')) {
+      return NextResponse.json({ error: 'Só é possível remover mídia enquanto o chamado estiver aberto.' }, { status: 409 });
+    }
+    if (isAnalyst && profile?.status !== 'ATIVO') {
+      return NextResponse.json({ error: 'Apenas usuários ativos podem excluir esta mídia.' }, { status: 403 });
+    }
     const isAssignedTechnician = ticket.tecnico_id === user.id || ticket.tecnico_id === profile?.id;
     if (!isAnalyst && !isAssignedTechnician) {
       return NextResponse.json({ error: 'Você não tem permissão para excluir esta foto.' }, { status: 403 });

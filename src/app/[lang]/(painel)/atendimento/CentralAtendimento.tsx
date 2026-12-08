@@ -1,13 +1,13 @@
 'use client';
 
-import { useEffect, useRef, useState, Suspense } from 'react';
+import { useEffect, useRef, useState, Suspense, type ChangeEvent } from 'react';
 import Image from 'next/image';
 import { useSearchParams, usePathname, useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { createClient } from '../../../../utils/supabase/client';
 import { useCentralAtendimento } from '../../../../hooks/useCentralAtendimento';
 import styles from './atendimento.module.css';
-import { User, Trash2, Printer, Pencil, History, X, ArrowLeft, ChevronDown, Pause, Play } from 'lucide-react';
+import { User, Trash2, Printer, Pencil, History, X, ArrowLeft, ChevronDown, Pause, Play, Camera, CheckCircle } from 'lucide-react';
 import { DashboardTickets } from '../../../../components/Chamados/DashboardTickets';
 import NovoChamadoModal from '../../../../components/Chamados/NovoChamadoModal';
 import { ITicket, TicketEvidence } from '../../../../types/ticket';
@@ -88,6 +88,9 @@ function CentralAtendimentoContent({
   const [cancellationRequests, setCancellationRequests] = useState<TicketCancellationRequest[]>([]);
   const [cancellationLoadedTicketId, setCancellationLoadedTicketId] = useState<string | null>(null);
   const [cancellationError, setCancellationError] = useState<string | null>(null);
+  const [isUploadingEvidence, setIsUploadingEvidence] = useState(false);
+  const [mediaUploadError, setMediaUploadError] = useState<string | null>(null);
+  const analystMediaInputRef = useRef<HTMLInputElement>(null);
 
   const deleteEvidence = async (evidence: TicketEvidence) => {
     if (!window.confirm('Excluir esta foto permanentemente?')) return;
@@ -106,6 +109,39 @@ function CentralAtendimentoContent({
       toast.error(deleteError instanceof Error ? deleteError.message : 'Não foi possível excluir a foto.');
     } finally {
       setDeletingEvidenceId(null);
+    }
+  };
+
+  const handleAnalystMediaSelection = async (event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.currentTarget;
+    const files = Array.from(input.files || []);
+    input.value = '';
+    if (!ticketAtivo || files.length === 0) return;
+    if (ticketAtivo.status !== 'EM_ANDAMENTO') {
+      setMediaUploadError('Só é possível adicionar mídia enquanto o chamado está em andamento.');
+      return;
+    }
+
+    setMediaUploadError(null);
+    setIsUploadingEvidence(true);
+    try {
+      for (const file of files) {
+        const formData = new FormData();
+        formData.append('ticket_id', ticketAtivo.id);
+        formData.append('type', 'AFTER');
+        formData.append('file', file);
+        formData.append('lang', lang);
+        const response = await fetch('/api/tecnico/evidencias', { method: 'POST', body: formData });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Não foi possível enviar a mídia.');
+      }
+      toast.success(files.length === 1 ? 'Mídia adicionada ao chamado.' : `${files.length} mídias adicionadas ao chamado.`);
+    } catch (uploadError) {
+      const message = uploadError instanceof Error ? uploadError.message : 'Não foi possível enviar a mídia.';
+      setMediaUploadError(message);
+      toast.error(message);
+    } finally {
+      setIsUploadingEvidence(false);
     }
   };
 
@@ -152,6 +188,10 @@ function CentralAtendimentoContent({
     && (ticketAtivo.tecnico_id === operadorAtual?.user_id || ticketAtivo.tecnico_id === operadorAtual?.id));
   const canCancelTicket = canCreateTicket || isAssignedTechnician;
   const canViewPauseRoute = ['ANALISTA', 'ADMIN', 'SUPER_ADMIN'].includes(cargoAtual || '');
+  const canAddAnalystMedia = ['ANALISTA', 'ADMIN', 'SUPER_ADMIN'].includes(cargoAtual || '')
+    && operadorAtual?.permitir_midia_analista !== false;
+  const isAnalyst = ['ANALISTA', 'ADMIN', 'SUPER_ADMIN'].includes(cargoAtual || '');
+  const canDeleteEvidence = isAnalyst || isAssignedTechnician;
 
   useEffect(() => {
     const activeTicketId = ticketAtivo?.id;
@@ -504,6 +544,18 @@ function CentralAtendimentoContent({
                     >
                       <Pencil size={16} /> Editar
                     </button>
+                    {canCreateTicket && !['RESOLVIDO', 'FECHADO', 'FINALIZADO', 'CONCLUIDO', 'CANCELADO'].includes(ticketAtivo.status) && (
+                      <button
+                        type="button"
+                        className={styles.dropdownItem}
+                        onClick={() => {
+                          setIsMaisDropdownOpen(false);
+                          setIsFinishModalOpen(true);
+                        }}
+                      >
+                        <CheckCircle size={16} /> Encerrar chamado manualmente
+                      </button>
+                    )}
                     <button type="button" className={styles.dropdownItem} onClick={() => void handleOpenTransitionLog()}><History size={16} /> Log de Alterações</button>
                   </div>
                 )}
@@ -604,6 +656,28 @@ function CentralAtendimentoContent({
                     </div>
                   </div>
                 )}
+                {canAddAnalystMedia && ticketAtivo.status === 'EM_ANDAMENTO' && (
+                  <div className={styles.analystMediaActions}>
+                    <button
+                      type="button"
+                      className={styles.analystMediaButton}
+                      disabled={isUploadingEvidence}
+                      onClick={() => analystMediaInputRef.current?.click()}
+                    >
+                      <Camera size={16} />
+                      {isUploadingEvidence ? 'Enviando mídia...' : 'Adicionar mídia'}
+                    </button>
+                    <input
+                      ref={analystMediaInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,video/mp4,video/webm"
+                      multiple
+                      onChange={(event) => void handleAnalystMediaSelection(event)}
+                      className={styles.hiddenMediaInput}
+                    />
+                    {mediaUploadError && <p className={styles.mediaUploadError} role="alert">{mediaUploadError}</p>}
+                  </div>
+                )}
                 {evidences.length > 0 && (
                   <div className={styles.evidenceList} aria-label="Evidências enviadas durante o atendimento">
                     {evidences.map((evidence) => (
@@ -622,7 +696,7 @@ function CentralAtendimentoContent({
                           <span>{evidence.type === 'BEFORE' ? 'Antes' : 'Depois'}</span>
                           {evidence.caption && <span className={styles.evidenceCaption}>{evidence.caption}</span>}
                         </a>
-                        <button type="button" className={styles.evidenceDeleteButton} onClick={() => void deleteEvidence(evidence)} disabled={Boolean(deletingEvidenceId)}>
+                        <button type="button" className={styles.evidenceDeleteButton} onClick={() => void deleteEvidence(evidence)} disabled={Boolean(deletingEvidenceId) || !canDeleteEvidence}>
                           <Trash2 size={14} /> Excluir
                         </button>
                       </div>
@@ -707,7 +781,7 @@ function CentralAtendimentoContent({
                           <span>{evidence.type === 'BEFORE' ? 'Antes' : 'Depois'}</span>
                           {evidence.caption && <span className={styles.evidenceCaption}>{evidence.caption}</span>}
                         </a>
-                        <button type="button" className={styles.evidenceDeleteButton} onClick={() => void deleteEvidence(evidence)} disabled={Boolean(deletingEvidenceId)}>
+                        <button type="button" className={styles.evidenceDeleteButton} onClick={() => void deleteEvidence(evidence)} disabled={Boolean(deletingEvidenceId) || !canDeleteEvidence}>
                           <Trash2 size={14} /> Excluir
                         </button>
                       </div>
@@ -779,9 +853,10 @@ function CentralAtendimentoContent({
         />
       )}
 
-      {ticketAtivo && isFinishModalOpen && isAssignedTechnician && ticketAtivo.status === 'EM_ANDAMENTO' && (
+      {ticketAtivo && isFinishModalOpen && (
         <FinalizarChamadoModal
           ticket={ticketAtivo}
+          manualMode={Boolean(canCreateTicket && !isAssignedTechnician)}
           onClose={() => setIsFinishModalOpen(false)}
           onSuccess={() => {
             setIsFinishModalOpen(false);
@@ -800,9 +875,17 @@ function CentralAtendimentoContent({
             </header>
             <div className={styles.modalEditBody}>
               {isLoadingTransitionLog ? <p role="status">Carregando histórico...</p> : transitionLog.length ? transitionLog.map((entry, index) => (
-                <article className={styles.transitionLogEntry} key={String(entry.id || index)}>
-                  <strong>{String(entry.from_status || 'Criação')} → {String(entry.to_status || 'Atualização')}</strong>
+                <article className={`${styles.transitionLogEntry} ${entry.to_status === 'ERRO_OPERACIONAL' ? styles.transitionLogError : ''}`} key={String(entry.id || index)}>
+                  <strong>
+                    {entry.to_status === 'ERRO_OPERACIONAL'
+                      ? 'Erro operacional registrado'
+                      : `${String(entry.from_status || 'Criação')} → ${String(entry.to_status || 'Atualização')}`}
+                  </strong>
                   <time>{safeDateValue(entry.created_at as string)?.toLocaleString('pt-BR') || 'Data não informada'}</time>
+                  <p className={styles.transitionLogActor}>
+                    {String(entry.changed_by_name || (entry.changed_by ? getAtendenteNome(String(entry.changed_by)) : 'Sistema'))}
+                    {entry.changed_by_role ? ` · ${String(entry.changed_by_role)}` : ''}
+                  </p>
                   {entry.reason != null && <p>{String(entry.reason)}</p>}
                 </article>
               )) : <p>Nenhuma alteração registrada para esta OS.</p>}

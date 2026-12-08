@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
 import { createClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
+import { registerTicketOperationalError } from '@/lib/tickets/operationalErrors';
 
 const MAX_MEDIA_BYTES = 20 * 1024 * 1024;
 const ALLOWED_MEDIA_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/webm']);
@@ -33,14 +34,16 @@ export async function GET(request: Request) {
       .from('perfis').select('id,cargo,status').eq('user_id', user.id).maybeSingle();
     if (profileError) throw profileError;
     const cargo = profile?.cargo?.normalize('NFD').replace(/\p{Diacritic}/gu, '').trim().toUpperCase();
-    if (!profile || cargo !== 'TECNICO' || profile.status !== 'ATIVO') {
-      return NextResponse.json({ error: 'Apenas técnicos ativos podem consultar evidências.' }, { status: 403 });
+    const isTechnician = cargo === 'TECNICO';
+    const isAnalyst = ['ANALISTA', 'ADMIN', 'SUPER_ADMIN'].includes(cargo || '');
+    if (!profile || (!isTechnician && !isAnalyst) || profile.status !== 'ATIVO') {
+      return NextResponse.json({ error: 'Apenas técnicos e analistas ativos podem consultar evidências.' }, { status: 403 });
     }
 
     const { data: ticket, error: ticketError } = await admin
       .from('tickets').select('id,tecnico_id').eq('id', ticketId).like('protocolo_origem', 'OS-%').maybeSingle();
     if (ticketError) throw ticketError;
-    if (!ticket || (ticket.tecnico_id !== user.id && ticket.tecnico_id !== profile.id)) {
+    if (!ticket || (isTechnician && ticket.tecnico_id !== user.id && ticket.tecnico_id !== profile.id)) {
       return NextResponse.json({ error: 'Esta ordem de serviço não está atribuída a você.' }, { status: 403 });
     }
 
@@ -59,6 +62,9 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  let operationalTicketId = '';
+  let operationalUserId = '';
+  let operationalStatus: string | null = null;
   try {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -74,9 +80,11 @@ export async function POST(request: Request) {
     });
     const { data: { user }, error: authError } = await session.auth.getUser();
     if (authError || !user) return NextResponse.json({ error: 'Sessão expirada. Entre novamente.' }, { status: 401 });
+    operationalUserId = user.id;
 
     const formData = await request.formData();
     const ticketId = formData.get('ticket_id');
+    operationalTicketId = typeof ticketId === 'string' ? ticketId : '';
     const type = formData.get('type');
     const file = formData.get('file');
     const requestedLanguage = formData.get('lang');
@@ -88,17 +96,36 @@ export async function POST(request: Request) {
     if (!file.size || file.size > MAX_MEDIA_BYTES) return NextResponse.json({ error: 'O arquivo deve ter até 20 MB.' }, { status: 413 });
 
     const admin = createClient(url, serviceRoleKey, { auth: { autoRefreshToken: false, persistSession: false } });
-    const { data: profile, error: profileError } = await admin.from('perfis').select('id,cargo,status').eq('user_id', user.id).maybeSingle();
+    const { data: profile, error: profileError } = await admin
+      .from('perfis')
+      .select('id,cargo,status,permitir_midia_analista')
+      .eq('user_id', user.id)
+      .maybeSingle();
     if (profileError) throw profileError;
-    if (!profile || profile.cargo?.trim().toUpperCase().replace('É', 'E') !== 'TECNICO' || profile.status !== 'ATIVO') {
-      return NextResponse.json({ error: 'Apenas técnicos ativos podem enviar evidências.' }, { status: 403 });
+    const normalizedRole = profile?.cargo?.normalize('NFD').replace(/\p{Diacritic}/gu, '').trim().toUpperCase();
+    const isTechnician = normalizedRole === 'TECNICO';
+    const isAnalyst = ['ANALISTA', 'ADMIN', 'SUPER_ADMIN'].includes(normalizedRole || '');
+    if (!profile || profile.status !== 'ATIVO' || (!isTechnician && !isAnalyst)) {
+      return NextResponse.json({ error: 'Você não tem permissão para enviar evidências.' }, { status: 403 });
+    }
+    if (isAnalyst && profile.permitir_midia_analista !== true) {
+      return NextResponse.json({ error: 'A inclusão de mídia está desativada nas configurações do analista.' }, { status: 403 });
     }
 
     const { data: ticket, error: ticketError } = await admin.from('tickets').select('id,status,tecnico_id,protocolo_origem,cliente,titulo').eq('id', ticketId).like('protocolo_origem', 'OS-%').maybeSingle();
     if (ticketError) throw ticketError;
     if (!ticket) return NextResponse.json({ error: 'Ordem de serviço não encontrada.' }, { status: 404 });
-    if (ticket.status !== 'EM_ANDAMENTO') return NextResponse.json({ error: 'Só é possível enviar mídia enquanto o chamado está em andamento.' }, { status: 409 });
-    if (ticket.tecnico_id !== user.id && ticket.tecnico_id !== profile.id) return NextResponse.json({ error: 'Esta ordem de serviço não está atribuída a você.' }, { status: 403 });
+    operationalStatus = ticket.status;
+    const openStatuses = ['NOVO', 'FILA', 'ABERTO', 'EM_ANDAMENTO', 'PAUSADO', 'PENDENTE'];
+    if (isTechnician && ticket.status !== 'EM_ANDAMENTO') {
+      return NextResponse.json({ error: 'Só é possível enviar mídia enquanto o chamado está em andamento.' }, { status: 409 });
+    }
+    if (isAnalyst && !openStatuses.includes(ticket.status)) {
+      return NextResponse.json({ error: 'Só é possível enviar mídia enquanto o chamado estiver aberto.' }, { status: 409 });
+    }
+    if (isTechnician && ticket.tecnico_id !== user.id && ticket.tecnico_id !== profile.id) {
+      return NextResponse.json({ error: 'Esta ordem de serviço não está atribuída a você.' }, { status: 403 });
+    }
 
     const extension = file.name.split('.').pop()?.replace(/[^a-zA-Z0-9]/g, '') || (file.type.startsWith('video/') ? 'mp4' : 'jpg');
     const objectPath = `evidences/${ticketId}/${type.toLowerCase()}_${Date.now()}_${crypto.randomUUID()}.${extension}`;
@@ -137,6 +164,17 @@ export async function POST(request: Request) {
     return NextResponse.json({ evidence }, { status: 201 });
   } catch (error) {
     console.error('Erro ao enviar evidência:', error);
-    return NextResponse.json({ error: error instanceof Error ? error.message : 'Não foi possível enviar a mídia.' }, { status: 500 });
+    const message = error instanceof Error ? error.message : 'Não foi possível enviar a mídia.';
+    if (operationalTicketId && operationalUserId) {
+      await registerTicketOperationalError({
+        ticketId: operationalTicketId,
+        userId: operationalUserId,
+        action: 'Enviar mídia',
+        message: 'Não foi possível enviar a mídia para o chamado.',
+        technicalDetails: message,
+        currentStatus: operationalStatus,
+      });
+    }
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

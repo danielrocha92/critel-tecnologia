@@ -2,8 +2,12 @@ import { NextResponse } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 import { createClient } from '@supabase/supabase-js';
+import { registerTicketOperationalError } from '@/lib/tickets/operationalErrors';
 
 export async function POST(request: Request) {
+  let operationalTicketId = '';
+  let operationalUserId = '';
+  let operationalStatus: string | null = null;
   try {
     const cookieStore = await cookies();
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -45,6 +49,7 @@ export async function POST(request: Request) {
     if (authError || !user) {
       return NextResponse.json({ error: 'Sessão expirada. Entre novamente.' }, { status: 401 });
     }
+    operationalUserId = user.id;
 
     const { data: perfil, error: perfilError } = await supabaseAdmin
       .from('perfis')
@@ -63,6 +68,7 @@ export async function POST(request: Request) {
 
     const body = await request.json();
     const { ticket_id, latitude, longitude } = body;
+    operationalTicketId = typeof ticket_id === 'string' ? ticket_id : '';
 
     if (
       typeof ticket_id !== 'string' ||
@@ -90,6 +96,7 @@ export async function POST(request: Request) {
     if (!ticket) {
       return NextResponse.json({ error: 'Ordem de serviço não encontrada.' }, { status: 404 });
     }
+    operationalStatus = ticket.status;
     if (ticket.tecnico_id !== user.id) {
       return NextResponse.json({ error: 'Esta ordem de serviço não está atribuída a você.' }, { status: 403 });
     }
@@ -140,6 +147,16 @@ export async function POST(request: Request) {
   } catch (error) {
     console.error('Erro no check-in:', error);
     const message = error instanceof Error ? error.message : 'Erro interno';
+    if (operationalTicketId && operationalUserId) {
+      await registerTicketOperationalError({
+        ticketId: operationalTicketId,
+        userId: operationalUserId,
+        action: 'Registrar check-in',
+        message: 'Não foi possível registrar o check-in no chamado.',
+        technicalDetails: message,
+        currentStatus: operationalStatus,
+      });
+    }
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

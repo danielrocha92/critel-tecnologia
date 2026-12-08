@@ -28,7 +28,7 @@ export async function POST(request: Request) {
       auth: { autoRefreshToken: false, persistSession: false },
     });
     const { data: profile, error: profileError } = await admin.from('perfis')
-      .select('cargo, status')
+      .select('nome,cargo,status')
       .eq('user_id', user.id)
       .maybeSingle();
     if (profileError) throw profileError;
@@ -71,8 +71,26 @@ export async function POST(request: Request) {
       }
       throw error;
     }
+    const result = data?.[0] as { ticket_id?: string } | undefined;
+    if (result?.ticket_id) {
+      const { data: latestTransition } = await admin
+        .from('ticket_transitions')
+        .select('id')
+        .eq('ticket_id', result.ticket_id)
+        .in('to_status', ['CANCELADO', 'CANCELAMENTO'])
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (latestTransition?.id) {
+        await admin.from('ticket_transitions').update({
+          changed_by_name: profile?.nome?.trim() || 'Usuário responsável',
+          changed_by_role: role || 'ANALISTA',
+          reason: `Solicitação de cancelamento ${body.decision === 'APROVADO' ? 'aprovada' : 'rejeitada'} por ${profile?.nome?.trim() || 'analista responsável'} (${role || 'ANALISTA'})${reviewNote ? `: ${reviewNote}` : '.'}`,
+        }).eq('id', latestTransition.id);
+      }
+    }
 
-    return NextResponse.json({ success: true, result: data?.[0] });
+    return NextResponse.json({ success: true, result });
   } catch (error) {
     console.error('Erro ao analisar solicitação de cancelamento:', error);
     return NextResponse.json({ error: error instanceof Error ? error.message : 'Não foi possível analisar a solicitação.' }, { status: 500 });

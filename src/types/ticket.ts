@@ -124,6 +124,7 @@ export interface IPerfil {
   cargo: string;
   user_id: string;
   status?: string;
+  permitir_midia_analista?: boolean;
 }
 
 export interface IServicoConcluido {

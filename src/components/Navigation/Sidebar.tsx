@@ -98,6 +98,10 @@ export default function Sidebar({ lang }: { lang: string }) {
 
   const allCategories: NavigationItem[] = [
     {
+      name: 'Meu Perfil', icon: Settings, href: `/${lang}/tecnico/perfil`, section: 'main',
+      roles: ['SUPER_ADMIN', 'ADMIN', 'ANALISTA']
+    },
+    {
       name: 'Novo Chamado', icon: Plus, href: `/${lang}/analista?novo=1`, section: 'main', isAction: true,
       roles: ['SUPER_ADMIN', 'ADMIN', 'ANALISTA']
     },

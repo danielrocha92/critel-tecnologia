@@ -48,9 +48,10 @@ export default async function TecnicoLayout({
     .toUpperCase();
   const isAdmin = normalizedCargo === 'ADMIN' || normalizedCargo === 'SUPER_ADMIN';
   const isTecnico = normalizedCargo === 'TECNICO';
+  const isAnalista = normalizedCargo === 'ANALISTA';
 
   const normalizedStatus = perfilData?.status?.trim().toUpperCase();
-  if (!perfilData || (!isTecnico && !isAdmin) || normalizedStatus !== 'ATIVO') {
+  if (!perfilData || (!isTecnico && !isAdmin && !isAnalista) || normalizedStatus !== 'ATIVO') {
     if (normalizedStatus === 'PENDENTE') {
       redirect(`/${lang || 'pt'}/pendente`);
     } else {

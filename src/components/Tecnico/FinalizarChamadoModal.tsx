@@ -15,6 +15,7 @@ interface FinalizarChamadoModalProps {
   ticket: ITicket;
   onClose: () => void;
   onSuccess: () => void;
+  manualMode?: boolean;
 }
 
 type ExpenseDraft = { natureza: string; valor: string; anexo: string };
@@ -24,7 +25,7 @@ function toLocalDateTimeInput(date: Date) {
   return new Date(date.getTime() - timezoneOffset).toISOString().slice(0, 16);
 }
 
-export default function FinalizarChamadoModal({ ticket, onClose, onSuccess }: FinalizarChamadoModalProps) {
+export default function FinalizarChamadoModal({ ticket, onClose, onSuccess, manualMode = false }: FinalizarChamadoModalProps) {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -67,7 +68,9 @@ export default function FinalizarChamadoModal({ ticket, onClose, onSuccess }: Fi
   const evidenceAfterLabel = selectedCause
     ? `Resultado após a correção: ${selectedCauseDetail || selectedCause}`
     : 'Evidência do resultado após o atendimento';
-  const canEditMedia = ticket.status === 'EM_ANDAMENTO';
+  const canEditMedia = manualMode
+    ? !['RESOLVIDO', 'FECHADO', 'FINALIZADO', 'CONCLUIDO', 'CANCELADO'].includes(ticket.status)
+    : ticket.status === 'EM_ANDAMENTO';
 
   useEffect(() => {
     let isMounted = true;
@@ -264,7 +267,7 @@ export default function FinalizarChamadoModal({ ticket, onClose, onSuccess }: Fi
     const input = event.currentTarget;
     const selectedFiles = Array.from(input.files || []);
     if (selectedFiles.length === 0) return;
-    if (ticket.status !== 'EM_ANDAMENTO') {
+    if (!manualMode && ticket.status !== 'EM_ANDAMENTO') {
       setError('Só é possível adicionar mídia enquanto o chamado está em andamento.');
       input.value = '';
       return;
@@ -365,6 +368,7 @@ export default function FinalizarChamadoModal({ ticket, onClose, onSuccess }: Fi
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ticket_id: ticket.id,
+          manual_finalization: manualMode,
           hora_inicio: new Date(horaInicio).toISOString(),
           hora_termino: new Date(horaTermino).toISOString(),
           descricao_servicos: descricao,
@@ -407,7 +411,7 @@ export default function FinalizarChamadoModal({ ticket, onClose, onSuccess }: Fi
     <div className={styles.overlay}>
       <div className={styles.modal}>
         <div className={styles.header}>
-          <h2 className={styles.title}>Baixa de OS</h2>
+          <h2 className={styles.title}>{manualMode ? 'Encerramento manual da OS' : 'Baixa de OS'}</h2>
           <button onClick={onClose} className={styles.closeButton}>
             <X size={24} />
           </button>

@@ -2,8 +2,11 @@ import { NextResponse } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
 import { createClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
+import { registerTicketOperationalError } from '@/lib/tickets/operationalErrors';
 
 export async function POST(request: Request) {
+  let operationalTicketId = '';
+  let operationalUserId = '';
   try {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -19,6 +22,7 @@ export async function POST(request: Request) {
     });
     const { data: { user }, error: authError } = await session.auth.getUser();
     if (authError || !user) return NextResponse.json({ error: 'Sessão expirada.' }, { status: 401 });
+    operationalUserId = user.id;
 
     let body: Record<string, unknown>;
     try {
@@ -28,6 +32,7 @@ export async function POST(request: Request) {
     }
     const ticketId = body.ticket_id;
     if (typeof ticketId !== 'string' || !ticketId) return NextResponse.json({ error: 'Chamado inválido.' }, { status: 400 });
+    operationalTicketId = ticketId;
 
     const admin = createClient(url, serviceRoleKey, { auth: { autoRefreshToken: false, persistSession: false } });
     const { data: profile, error: profileError } = await admin.from('perfis').select('id,cargo,status').eq('user_id', user.id).maybeSingle();
@@ -78,6 +83,16 @@ export async function POST(request: Request) {
     return NextResponse.json({ success: true, ticket: updatedTicket, paused_seconds: pausedSeconds });
   } catch (error) {
     console.error('Erro ao retomar chamado:', error);
-    return NextResponse.json({ error: error instanceof Error ? error.message : 'Não foi possível retomar o chamado.' }, { status: 500 });
+    const message = error instanceof Error ? error.message : 'Não foi possível retomar o chamado.';
+    if (operationalTicketId && operationalUserId) {
+      await registerTicketOperationalError({
+        ticketId: operationalTicketId,
+        userId: operationalUserId,
+        action: 'Retomar chamado',
+        message: 'Não foi possível retomar o chamado.',
+        technicalDetails: message,
+      });
+    }
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

@@ -78,6 +78,7 @@ export default function OsDetail({ ticketId, lang }: { ticketId: string, lang: s
   const [cancellationSubmitting, setCancellationSubmitting] = useState(false);
   const [cancellationError, setCancellationError] = useState<string | null>(null);
   const [cancellationMessage, setCancellationMessage] = useState<string | null>(null);
+  const [operationalError, setOperationalError] = useState<string | null>(null);
 
   const watchId = useRef<number | null>(null);
   const routeWatchId = useRef<number | null>(null);
@@ -102,6 +103,43 @@ export default function OsDetail({ ticketId, lang }: { ticketId: string, lang: s
       if (isMounted) setLoadingAttachments(false);
     });
     return () => { isMounted = false; };
+  }, [ticketId]);
+
+  useEffect(() => {
+    let isMounted = true;
+    const applyLatestError = (reason: unknown) => {
+      if (typeof reason !== 'string') return;
+      const match = reason.match(/^\[ERRO\]\s*[^:]+:\s*(.+?)(?:\s*\|\s*Detalhe técnico:|$)/);
+      if (match?.[1] && isMounted) setOperationalError(match[1].trim());
+    };
+
+    void supabase
+      .from('ticket_transitions')
+      .select('reason,created_at')
+      .eq('ticket_id', ticketId)
+      .eq('to_status', 'ERRO_OPERACIONAL')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+      .then(({ data }) => applyLatestError(data?.reason));
+
+    const channel = supabase
+      .channel(`tecnico_operational_errors_${ticketId}`)
+      .on('postgres_changes', {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'ticket_transitions',
+        filter: `ticket_id=eq.${ticketId}`,
+      }, (payload) => {
+        const entry = payload.new as { to_status?: string; reason?: string };
+        if (entry.to_status === 'ERRO_OPERACIONAL') applyLatestError(entry.reason);
+      })
+      .subscribe();
+
+    return () => {
+      isMounted = false;
+      void supabase.removeChannel(channel);
+    };
   }, [ticketId]);
 
   useEffect(() => {
@@ -188,7 +226,9 @@ export default function OsDetail({ ticketId, lang }: { ticketId: string, lang: s
       setCancellationDetails('');
       setCancellationMessage('Solicitação enviada. O chamado só será cancelado após a aprovação de um analista.');
     } catch (error) {
-      setCancellationError(error instanceof Error ? error.message : 'Não foi possível solicitar o cancelamento.');
+      const message = error instanceof Error ? error.message : 'Não foi possível solicitar o cancelamento.';
+      setCancellationError(message);
+      void reportOperationalError('Solicitar cancelamento', message, error);
     } finally {
       setCancellationSubmitting(false);
     }
@@ -208,9 +248,30 @@ export default function OsDetail({ ticketId, lang }: { ticketId: string, lang: s
       setEvidences((previous) => previous.filter((item) => item.id !== evidence.id));
       setEvidenceError(null);
     } catch (deleteError) {
-      setEvidenceError(deleteError instanceof Error ? deleteError.message : 'Não foi possível excluir a foto.');
+      const message = deleteError instanceof Error ? deleteError.message : 'Não foi possível excluir a foto.';
+      setEvidenceError(message);
+      void reportOperationalError('Excluir mídia', message, deleteError);
     } finally {
       setDeletingEvidenceId(null);
+    }
+  };
+
+  const reportOperationalError = async (action: string, message: string, details?: unknown) => {
+    setOperationalError(message);
+    try {
+      await fetch('/api/tickets/erros', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ticket_id: ticketId,
+          action,
+          message,
+          details: details instanceof Error ? details.message : typeof details === 'string' ? details : undefined,
+          language: lang,
+        }),
+      });
+    } catch (reportError) {
+      console.error('Não foi possível enviar o erro operacional aos analistas:', reportError);
     }
   };
 
@@ -339,7 +400,9 @@ export default function OsDetail({ ticketId, lang }: { ticketId: string, lang: s
       if (!response.ok) throw new Error(result.error || 'Não foi possível aceitar o chamado.');
       setTicket(result.ticket as ITicket);
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Erro ao aceitar chamado.');
+      const message = err instanceof Error ? err.message : 'Erro ao aceitar chamado.';
+      alert(message);
+      void reportOperationalError('Aceitar chamado', message, err);
     } finally {
       setIsAccepting(false);
     }
@@ -403,7 +466,9 @@ export default function OsDetail({ ticketId, lang }: { ticketId: string, lang: s
 
           setCheckInMessage(null);
         } catch (err) {
-          setGeoError(err instanceof Error ? err.message : 'Erro inesperado ao registrar o check-in.');
+          const message = err instanceof Error ? err.message : 'Erro inesperado ao registrar o check-in.';
+          setGeoError(message);
+          void reportOperationalError('Registrar check-in', message, err);
           setCheckInMessage(null);
         } finally {
           setIsCheckingIn(false);
@@ -415,7 +480,9 @@ export default function OsDetail({ ticketId, lang }: { ticketId: string, lang: s
           2: 'Não foi possível obter sua localização. Verifique se o GPS está ativado e tente novamente.',
           3: 'A localização demorou demais. Verifique o sinal do GPS e tente novamente.',
         };
-        setGeoError(messages[err.code] || 'Falha ao obter a localização. Tente novamente.');
+        const message = messages[err.code] || 'Falha ao obter a localização. Tente novamente.';
+        setGeoError(message);
+        void reportOperationalError('Obter localização GPS', message, `Código GPS ${err.code}`);
         setCheckInMessage(null);
         setIsCheckingIn(false);
       },
@@ -453,7 +520,9 @@ export default function OsDetail({ ticketId, lang }: { ticketId: string, lang: s
       setTicket(result.ticket as ITicket);
       setActivePause(null);
     } catch (resumeError) {
-      setGeoError(resumeError instanceof Error ? resumeError.message : 'Não foi possível retomar o chamado.');
+      const message = resumeError instanceof Error ? resumeError.message : 'Não foi possível retomar o chamado.';
+      setGeoError(message);
+      void reportOperationalError('Retomar atendimento', message, resumeError);
     } finally {
       setIsResuming(false);
     }
@@ -502,6 +571,16 @@ export default function OsDetail({ ticketId, lang }: { ticketId: string, lang: s
       </header>
 
       <div className={styles.contentWrapper}>
+        {operationalError && (
+          <section className={styles.operationalErrorBanner} role="alert" aria-live="assertive">
+            <AlertTriangle size={20} aria-hidden="true" />
+            <div>
+              <strong>Erro durante o atendimento</strong>
+              <p>{operationalError}</p>
+              <button type="button" onClick={() => setOperationalError(null)}>Entendi</button>
+            </div>
+          </section>
+        )}
         <div className={styles.titleSection}>
           {ticket.cliente && (
             <div className={styles.clientIdentity}>

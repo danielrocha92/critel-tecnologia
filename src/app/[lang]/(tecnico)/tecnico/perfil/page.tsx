@@ -16,6 +16,9 @@ export default function PerfilPage() {
   const [compensationMessage, setCompensationMessage] = useState('');
   const [paymentType, setPaymentType] = useState<'diaria' | 'chamado'>('chamado');
   const [paymentValue, setPaymentValue] = useState('');
+  const [mediaSettingSaving, setMediaSettingSaving] = useState(false);
+  const [mediaSettingMessage, setMediaSettingMessage] = useState('');
+  const [mediaSettingError, setMediaSettingError] = useState('');
   const router = useRouter();
   const params = useParams();
   const lang = params.lang as string;
@@ -23,7 +26,8 @@ export default function PerfilPage() {
   const [configs, setConfigs] = useState({
     notificacoes: true,
     camera: true,
-    localizacao: true
+    localizacao: true,
+    adicionarMidiaAnalista: true
   });
 
   const toggleConfig = (key: keyof typeof configs) => {
@@ -48,6 +52,10 @@ export default function PerfilPage() {
       setProfile(data);
       if (data?.modalidade_pagamento === 'diaria' || data?.modalidade_pagamento === 'chamado') setPaymentType(data.modalidade_pagamento);
       if (typeof data?.valor_pagamento === 'number') setPaymentValue(String(data.valor_pagamento));
+      setConfigs((current) => ({
+        ...current,
+        adicionarMidiaAnalista: data?.permitir_midia_analista !== false,
+      }));
       setLoading(false);
     };
 
@@ -77,6 +85,29 @@ export default function PerfilPage() {
       setCompensationError(error instanceof Error ? error.message : 'Não foi possível salvar o valor.');
     } finally {
       setSavingCompensation(false);
+    }
+  };
+
+  const saveAnalystMediaSetting = async (enabled: boolean) => {
+    setMediaSettingSaving(true);
+    setMediaSettingError('');
+    setMediaSettingMessage('');
+    setConfigs((current) => ({ ...current, adicionarMidiaAnalista: enabled }));
+    try {
+      const response = await fetch('/api/analista/configuracoes', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ permitir_midia_analista: enabled }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Não foi possível salvar a configuração.');
+      setConfigs((current) => ({ ...current, adicionarMidiaAnalista: result.permitir_midia_analista !== false }));
+      setMediaSettingMessage(enabled ? 'Adição de mídia ativada.' : 'Adição de mídia desativada.');
+    } catch (error) {
+      setConfigs((current) => ({ ...current, adicionarMidiaAnalista: !enabled }));
+      setMediaSettingError(error instanceof Error ? error.message : 'Não foi possível salvar a configuração.');
+    } finally {
+      setMediaSettingSaving(false);
     }
   };
 
@@ -156,6 +187,30 @@ export default function PerfilPage() {
             </div>
           </div>
 
+          {['ANALISTA', 'ADMIN', 'SUPER_ADMIN'].includes(profile?.cargo?.trim().toUpperCase().replace('É', 'E')) && (
+            <div className={`${styles.settingItem} ${styles.settingItemBorder}`}>
+              <div className={styles.settingInfo}>
+                <div className={styles.iconWrapperCamera}>
+                  <Camera size={20} color="#0ea5e9" />
+                </div>
+                <div>
+                  <p className={styles.settingName}>Adicionar mídia ao chamado</p>
+                  <p className={styles.settingDesc}>Permite incluir fotos ou vídeos enquanto o chamado está em andamento</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={mediaSettingSaving}
+                aria-label="Ativar ou desativar adição de mídia em chamados"
+                aria-pressed={configs.adicionarMidiaAnalista}
+                onClick={() => void saveAnalystMediaSetting(!configs.adicionarMidiaAnalista)}
+                className={`${styles.toggleSwitch} ${configs.adicionarMidiaAnalista ? styles.toggleSwitchOn : styles.toggleSwitchOff}`}
+              >
+                <div className={`${styles.toggleThumb} ${configs.adicionarMidiaAnalista ? styles.toggleThumbOn : styles.toggleThumbOff}`} />
+              </button>
+            </div>
+          )}
+
           {/* Localização */}
           <div className={styles.settingItem}>
             <div className={styles.settingInfo}>
@@ -173,6 +228,12 @@ export default function PerfilPage() {
           </div>
         </div>
       </div>
+
+        {(mediaSettingError || mediaSettingMessage) && (
+          <p role={mediaSettingError ? 'alert' : 'status'} className={mediaSettingError ? styles.settingError : styles.settingSuccess}>
+            {mediaSettingError || mediaSettingMessage}
+          </p>
+        )}
 
         <button 
           onClick={handleLogout}
